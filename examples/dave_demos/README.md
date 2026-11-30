@@ -84,6 +84,26 @@ ros2 launch dave_demos dave_robot.launch.py z:=-5 namespace:=bluerov2_heavy worl
 ros2 launch dave_demos dave_robot.launch.py x:=4 z:=-1.5 namespace:=glider_slocum world_name:=dave_ocean_waves paused:=false
 ```
 
+### Performance (lightweight) options
+
+`dave_robot.launch.py` applies launch-time lightweight transforms by default. Each can be
+toggled independently (the source SDF/world files always keep the full-spec values):
+
+| Argument | Default | Effect |
+| --- | --- | --- |
+| `sonar_lite` | `true` | Multibeam sonar: beams 512→256, vertical rays 300→30, raySkips→1, sonar visualization off. Topics and message layout are unchanged. |
+| `use_camera` | `true` | Set to `false` to remove the camera sensor from the robot model entirely. |
+| `use_sonar` | `true` | Set to `false` to remove the multibeam sonar sensor from the robot model entirely. |
+| `sonar_rate` | (empty) | Override the multibeam sonar update rate in Hz, e.g. `sonar_rate:=1.0`. Empty keeps the model SDF value. |
+| `world_lite` | `true` | Disable shadows in the world at launch time. |
+
+Example — full-spec sonar with shadows, camera disabled:
+
+```bash
+ros2 launch dave_demos dave_robot.launch.py namespace:=uro-demo world_name:=dave_ocean_waves_sonar \
+  sonar_lite:=false world_lite:=false use_camera:=false use_teleop:=false paused:=false z:=-3
+```
+
 ## Launching a World File
 
 To launch a specific world file, you can specify the world name without the `.world` extension. Follow these steps:

@@ -1,3 +1,8 @@
+import os
+import re
+import tempfile
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
@@ -35,13 +40,31 @@ def launch_setup(context, *args, **kwargs):
     open_virtual_joystick = LaunchConfiguration("open_virtual_joystick")
     virtual_joystick_url = LaunchConfiguration("virtual_joystick_url")
     ui_launch_delay = LaunchConfiguration("ui_launch_delay")
+    sonar_lite = LaunchConfiguration("sonar_lite")
+    use_camera = LaunchConfiguration("use_camera")
+    use_sonar = LaunchConfiguration("use_sonar")
+    sonar_rate = LaunchConfiguration("sonar_rate")
+    world_lite = LaunchConfiguration("world_lite")
 
     selected_world_name = LaunchConfiguration("world_name").perform(context)
     if selected_world_name != "empty.sdf":
         world_filename = f"{selected_world_name}.world"
-        world_filepath = PathJoinSubstitution(
-            [FindPackageShare("dave_worlds"), "worlds", world_filename]
+        world_filepath = os.path.join(
+            get_package_share_directory("dave_worlds"), "worlds", world_filename
         )
+        # Launch-time world transform: disable shadows to reduce GPU load
+        if world_lite.perform(context) == "true":
+            with open(world_filepath, "r") as f:
+                world_text = f.read()
+            world_text = re.sub(
+                r"<shadows>\s*\d+\s*</shadows>", "<shadows>0</shadows>", world_text
+            )
+            lite_filepath = os.path.join(
+                tempfile.gettempdir(), f"{selected_world_name}_lite.world"
+            )
+            with open(lite_filepath, "w") as f:
+                f.write(world_text)
+            world_filepath = lite_filepath
         gz_args = [world_filepath]
     else:
         gz_args = [world_name]
@@ -109,6 +132,10 @@ def launch_setup(context, *args, **kwargs):
             "open_virtual_joystick": open_virtual_joystick,
             "virtual_joystick_url": virtual_joystick_url,
             "ui_launch_delay": ui_launch_delay,
+            "sonar_lite": sonar_lite,
+            "use_camera": use_camera,
+            "use_sonar": use_sonar,
+            "sonar_rate": sonar_rate,
         }.items(),
     )
 
@@ -240,6 +267,37 @@ def generate_launch_description():
             "zoom_camera_delay",
             default_value="2.0",
             description="Delay (seconds) before moving the GUI camera",
+        ),
+        DeclareLaunchArgument(
+            "sonar_lite",
+            default_value="true",
+            description=(
+                "Lighten the multibeam sonar at launch time "
+                "(fewer beams/rays, visualization off)"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "use_camera",
+            default_value="true",
+            description="Enable the camera sensor on the robot model",
+        ),
+        DeclareLaunchArgument(
+            "use_sonar",
+            default_value="true",
+            description="Enable the multibeam sonar sensor on the robot model",
+        ),
+        DeclareLaunchArgument(
+            "sonar_rate",
+            default_value="",
+            description=(
+                "Override the multibeam sonar update rate in Hz "
+                "(empty keeps the model SDF value)"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "world_lite",
+            default_value="true",
+            description="Lighten the world at launch time (shadows off)",
         ),
     ]
 

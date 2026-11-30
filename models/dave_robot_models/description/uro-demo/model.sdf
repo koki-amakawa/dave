@@ -59,8 +59,8 @@
                     </clip>
                 </camera>
                 <always_on>1</always_on>
-                <update_rate>30</update_rate>
-                <visualize>true</visualize>
+                <update_rate>10</update_rate>
+                <visualize>false</visualize>
                 <topic>/sensor/camera</topic>
             </sensor>
 

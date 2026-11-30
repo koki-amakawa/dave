@@ -53,3 +53,6 @@ log/
 install/
 logs/
 eeprom.bin
+
+# Local debug/measurement output (RTF logs etc.)
+debug_log/

@@ -1,8 +1,14 @@
+import os
+import re
+import tempfile
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     IncludeLaunchDescription,
     LogInfo,
+    OpaqueFunction,
     RegisterEventHandler,
 )
 from launch.conditions import IfCondition
@@ -13,7 +19,41 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 
-def generate_launch_description():
+def apply_sonar_lite(sdf_text):
+    """Reduce multibeam sonar load: fewer ray casts, smaller CUDA batch, no GUI visual."""
+    sdf_text = re.sub(r"<beams>\d+</beams>", "<beams>256</beams>", sdf_text)
+    sdf_text = re.sub(r"<rays>\d+</rays>", "<rays>30</rays>", sdf_text)
+    sdf_text = re.sub(r"<raySkips>\d+</raySkips>", "<raySkips>1</raySkips>", sdf_text)
+    sdf_text = re.sub(
+        r'(<sensor\s+name="multibeam_sonar"[^>]*>[\s\S]*?)<visualize>\s*true\s*</visualize>',
+        r"\1<visualize>false</visualize>",
+        sdf_text,
+    )
+    return sdf_text
+
+
+def remove_camera_sensor(sdf_text):
+    """Strip the camera sensor block from the model SDF."""
+    return re.sub(r'[ \t]*<sensor\s+name="camera"[\s\S]*?</sensor>\n?', "", sdf_text)
+
+
+def remove_sonar_sensor(sdf_text):
+    """Strip the multibeam sonar sensor block from the model SDF."""
+    return re.sub(
+        r'[ \t]*<sensor\s+name="multibeam_sonar"[\s\S]*?</sensor>\n?', "", sdf_text
+    )
+
+
+def set_sonar_rate(sdf_text, rate):
+    """Override the multibeam sonar update_rate."""
+    return re.sub(
+        r'(<sensor\s+name="multibeam_sonar"[\s\S]*?)<update_rate>[^<]*</update_rate>',
+        rf"\1<update_rate>{rate}</update_rate>",
+        sdf_text,
+    )
+
+
+def launch_setup(context, *args, **kwargs):
     use_sim_time = LaunchConfiguration("use_sim_time")
     namespace = LaunchConfiguration("namespace")
     x = LaunchConfiguration("x")
@@ -34,6 +74,127 @@ def generate_launch_description():
     virtual_joystick_url = LaunchConfiguration("virtual_joystick_url")
     ui_launch_delay = LaunchConfiguration("ui_launch_delay")
 
+    model_name = namespace.perform(context)
+    description_file = os.path.join(
+        get_package_share_directory("dave_robot_models"),
+        "description",
+        model_name,
+        "model.sdf",
+    )
+
+    sonar_lite = LaunchConfiguration("sonar_lite").perform(context) == "true"
+    use_camera = LaunchConfiguration("use_camera").perform(context) == "true"
+    use_sonar = LaunchConfiguration("use_sonar").perform(context) == "true"
+    sonar_rate = LaunchConfiguration("sonar_rate").perform(context).strip()
+    if sonar_rate:
+        float(sonar_rate)  # fail fast on a non-numeric value
+
+    # Apply launch-time SDF transforms; spawn the original file when none are needed
+    if sonar_lite or not use_camera or not use_sonar or sonar_rate:
+        with open(description_file, "r") as f:
+            sdf_text = f.read()
+        if not use_camera:
+            sdf_text = remove_camera_sensor(sdf_text)
+        if not use_sonar:
+            sdf_text = remove_sonar_sensor(sdf_text)
+        else:
+            if sonar_lite:
+                sdf_text = apply_sonar_lite(sdf_text)
+            if sonar_rate:
+                sdf_text = set_sonar_rate(sdf_text, sonar_rate)
+        tuned_file = os.path.join(
+            tempfile.gettempdir(), f"{model_name}_tuned_model.sdf"
+        )
+        with open(tuned_file, "w") as f:
+            f.write(sdf_text)
+        description_file = tuned_file
+
+    tf2_spawner = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="world_to_world_ned",
+        arguments=[
+            "--roll",
+            "1.57",
+            "--yaw",
+            "3.14",
+            "--frame_id",
+            "world",
+            "--child_frame_id",
+            "world_ned",
+        ],
+        output="both",
+        condition=IfCondition(use_ned_frame),
+        parameters=[{"use_sim_time": use_sim_time}],
+    )
+
+    gz_spawner = Node(
+        package="ros_gz_sim",
+        executable="create",
+        arguments=[
+            "-name",
+            namespace,
+            "-file",
+            description_file,
+            "-x",
+            x,
+            "-y",
+            y,
+            "-z",
+            z,
+            "-R",
+            roll,
+            "-P",
+            pitch,
+            "-Y",
+            yaw,
+        ],
+        output="both",
+        parameters=[{"use_sim_time": use_sim_time}],
+    )
+
+    # Include robot_config.py based on the model name
+    robot_config = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            [
+                PathJoinSubstitution(
+                    [
+                        FindPackageShare("dave_robot_models"),
+                        "config",
+                        namespace,
+                        "robot_config.py",
+                    ]
+                )
+            ]
+        ),
+        launch_arguments={
+            "namespace": namespace,
+            "use_teleop": use_teleop,
+            "use_web_joystick": use_web_joystick,
+            "joystick_ws_host": joystick_ws_host,
+            "joystick_ws_port": joystick_ws_port,
+            "zoom_camera": zoom_camera,
+            "zoom_camera_delay": zoom_camera_delay,
+            "open_qgc": open_qgc,
+            "open_virtual_joystick": open_virtual_joystick,
+            "virtual_joystick_url": virtual_joystick_url,
+            "ui_launch_delay": ui_launch_delay,
+        }.items(),
+    )
+
+    event_handlers = [
+        RegisterEventHandler(
+            OnProcessExit(
+                target_action=gz_spawner,
+                on_exit=[LogInfo(msg="Robot Model Uploaded"), robot_config],
+            )
+        )
+    ]
+
+    return [tf2_spawner, gz_spawner] + event_handlers
+
+
+def generate_launch_description():
     args = [
         DeclareLaunchArgument(
             "gui",
@@ -138,99 +299,32 @@ def generate_launch_description():
             default_value="2.0",
             description="Delay (seconds) before moving the GUI camera",
         ),
-    ]
-
-    description_file = PathJoinSubstitution(
-        [
-            FindPackageShare("dave_robot_models"),
-            "description",
-            namespace,
-            "model.sdf",
-        ]
-    )
-
-    tf2_spawner = Node(
-        package="tf2_ros",
-        executable="static_transform_publisher",
-        name="world_to_world_ned",
-        arguments=[
-            "--roll",
-            "1.57",
-            "--yaw",
-            "3.14",
-            "--frame_id",
-            "world",
-            "--child_frame_id",
-            "world_ned",
-        ],
-        output="both",
-        condition=IfCondition(use_ned_frame),
-        parameters=[{"use_sim_time": use_sim_time}],
-    )
-
-    gz_spawner = Node(
-        package="ros_gz_sim",
-        executable="create",
-        arguments=[
-            "-name",
-            namespace,
-            "-file",
-            description_file,
-            "-x",
-            x,
-            "-y",
-            y,
-            "-z",
-            z,
-            "-R",
-            roll,
-            "-P",
-            pitch,
-            "-Y",
-            yaw,
-        ],
-        output="both",
-        parameters=[{"use_sim_time": use_sim_time}],
-    )
-
-    nodes = [tf2_spawner, gz_spawner]
-
-    # Include robot_config.py based on the model name
-    robot_config = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            [
-                PathJoinSubstitution(
-                    [
-                        FindPackageShare("dave_robot_models"),
-                        "config",
-                        namespace,
-                        "robot_config.py",
-                    ]
-                )
-            ]
+        DeclareLaunchArgument(
+            "sonar_lite",
+            default_value="true",
+            description=(
+                "Lighten the multibeam sonar at launch time "
+                "(fewer beams/rays, visualization off)"
+            ),
         ),
-        launch_arguments={
-            "namespace": namespace,
-            "use_teleop": use_teleop,
-            "use_web_joystick": use_web_joystick,
-            "joystick_ws_host": joystick_ws_host,
-            "joystick_ws_port": joystick_ws_port,
-            "zoom_camera": zoom_camera,
-            "zoom_camera_delay": zoom_camera_delay,
-            "open_qgc": open_qgc,
-            "open_virtual_joystick": open_virtual_joystick,
-            "virtual_joystick_url": virtual_joystick_url,
-            "ui_launch_delay": ui_launch_delay,
-        }.items(),
-    )
-
-    event_handlers = [
-        RegisterEventHandler(
-            OnProcessExit(
-                target_action=gz_spawner,
-                on_exit=[LogInfo(msg="Robot Model Uploaded"), robot_config],
-            )
-        )
+        DeclareLaunchArgument(
+            "use_camera",
+            default_value="true",
+            description="Enable the camera sensor on the robot model",
+        ),
+        DeclareLaunchArgument(
+            "use_sonar",
+            default_value="true",
+            description="Enable the multibeam sonar sensor on the robot model",
+        ),
+        DeclareLaunchArgument(
+            "sonar_rate",
+            default_value="",
+            description=(
+                "Override the multibeam sonar update rate in Hz "
+                "(empty keeps the model SDF value)"
+            ),
+        ),
     ]
 
-    return LaunchDescription(args + nodes + event_handlers)
+    return LaunchDescription(args + [OpaqueFunction(function=launch_setup)])
