@@ -87,6 +87,80 @@ def set_dvl_beam_visualization(sdf_text, enabled):
         sensor_match.group(1),
     )
     return sdf_text[: sensor_match.start()] + sensor_text + sdf_text[sensor_match.end():]
+def set_sonar_beam_visualization(sdf_text, enabled):
+    """Enable or disable Gazebo beam/ray visualization for the sonar."""
+    enabled_text = "true" if enabled else "false"
+    sensor_match = re.search(
+        r'(<sensor\s+name="multibeam_sonar"[\s\S]*?</sensor>)', sdf_text
+    )
+    if not sensor_match:
+        return sdf_text
+
+    sensor_text = sensor_match.group(1)
+    if re.search(r"<beamVisualization>[^<]*</beamVisualization>", sensor_text):
+        sensor_text = re.sub(
+            r"<beamVisualization>[^<]*</beamVisualization>",
+            f"<beamVisualization>{enabled_text}</beamVisualization>",
+            sensor_text,
+        )
+    elif re.search(r"<spec>", sensor_text):
+        sensor_text = sensor_text.replace(
+            "<spec>",
+            f"<spec>\n                        <beamVisualization>{enabled_text}</beamVisualization>",
+            1,
+        )
+
+    return sdf_text[: sensor_match.start()] + sensor_text + sdf_text[sensor_match.end():]
+
+
+def apply_m750d_spec(sdf_text):
+    """Match the multibeam sonar to an Oculus M750d (HF mode, 30 m range).
+
+    - 1.2 MHz, 20 deg vertical FOV, 30 m max range
+    - bandwidth 9300 Hz -> 372 range samples at ~80.6 mm, matching the
+      range sampling observed in recorded M750d ping data
+    - 256 non-equiangular beams from the recorded bearing table; the
+      equiangular rendered columns are remapped onto them by the plugin
+    """
+    sdf_text = re.sub(
+        r"<sonarFreq>[^<]*</sonarFreq>", "<sonarFreq>1.2e6</sonarFreq>", sdf_text
+    )
+    sdf_text = re.sub(
+        r"<verticalFOV>[^<]*</verticalFOV>", "<verticalFOV>20</verticalFOV>", sdf_text
+    )
+    sdf_text = re.sub(
+        r"<bandwidth>[^<]*</bandwidth>", "<bandwidth>9300</bandwidth>", sdf_text
+    )
+    sdf_text = re.sub(
+        r"<maxDistance>[^<]*</maxDistance>", "<maxDistance>30</maxDistance>", sdf_text
+    )
+    sdf_text = re.sub(
+        r"(<vertical>[\s\S]*?<min_angle>)[^<]*(</min_angle>)",
+        r"\g<1>-0.1745329\g<2>",
+        sdf_text,
+    )
+    sdf_text = re.sub(
+        r"(<vertical>[\s\S]*?<max_angle>)[^<]*(</max_angle>)",
+        r"\g<1>0.1745329\g<2>",
+        sdf_text,
+    )
+    sdf_text = re.sub(r"(<range>[\s\S]*?<max>)[^<]*(</max>)", r"\g<1>30.0\g<2>", sdf_text)
+
+    bearings_file = os.path.join(
+        get_package_share_directory("dave_robot_models"),
+        "config",
+        "sonar_specs",
+        "oculus_m750d_bearings.csv",
+    )
+    with open(bearings_file, "r") as f:
+        bearings = ",".join(
+            line.strip() for line in f if line.strip() and not line.startswith("#")
+        )
+    return sdf_text.replace(
+        "<spec>",
+        f"<spec>\n                        <beamBearingsDeg>{bearings}</beamBearingsDeg>",
+        1,
+    )
 
 
 def launch_setup(context, *args, **kwargs):
@@ -126,9 +200,24 @@ def launch_setup(context, *args, **kwargs):
         float(sonar_rate)  # fail fast on a non-numeric value
     use_dvl = LaunchConfiguration("use_dvl").perform(context) == "true"
     dvl_visualize = LaunchConfiguration("dvl_visualize").perform(context).lower() == "true"
+    sonar_spec = LaunchConfiguration("sonar_spec").perform(context).strip().lower()
+    if sonar_spec not in ("", "default", "m750d"):
+        raise ValueError(f"Unsupported sonar_spec '{sonar_spec}'; use 'default' or 'm750d'")
+    sonar_beam_visualize = (
+        LaunchConfiguration("sonar_beam_visualize").perform(context).lower() == "true"
+    )
 
     # Apply launch-time SDF transforms; spawn the original file when none are needed
-    if sonar_lite or not use_camera or not use_sonar or sonar_rate or not use_dvl or dvl_visualize:
+    if (
+        sonar_lite
+        or not use_camera
+        or not use_sonar
+        or sonar_rate
+        or sonar_spec == "m750d"
+        or sonar_beam_visualize
+        or not use_dvl
+        or dvl_visualize
+    ):
         with open(description_file, "r") as f:
             sdf_text = f.read()
         if not use_camera:
@@ -136,6 +225,8 @@ def launch_setup(context, *args, **kwargs):
         if not use_sonar:
             sdf_text = remove_sonar_sensor(sdf_text)
         else:
+            if sonar_spec == "m750d":
+                sdf_text = apply_m750d_spec(sdf_text)
             if sonar_lite:
                 sdf_text = apply_sonar_lite(sdf_text)
             if sonar_rate:
@@ -144,6 +235,7 @@ def launch_setup(context, *args, **kwargs):
             sdf_text = remove_dvl_sensor(sdf_text)
         else:
             sdf_text = set_dvl_beam_visualization(sdf_text, dvl_visualize)
+            sdf_text = set_sonar_beam_visualization(sdf_text, sonar_beam_visualize)
         tuned_file = os.path.join(
             tempfile.gettempdir(), f"{model_name}_tuned_model.sdf"
         )
@@ -377,6 +469,19 @@ def generate_launch_description():
             default_value="false",
             description=(
                 "Show DVL beam rays (water mass and bottom mode) in Gazebo GUI"
+            "sonar_spec",
+            default_value="default",
+            description=(
+                "Sonar hardware spec preset: 'default' keeps the model SDF values, "
+                "'m750d' matches an Oculus M750d (HF, 30 m, 256 non-equiangular beams)"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "sonar_beam_visualize",
+            default_value="false",
+            description=(
+                "Publish Gazebo beam marker lines from the sonar to maxDistance "
+                "for GUI visualization"
             ),
         ),
     ]

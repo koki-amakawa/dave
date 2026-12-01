@@ -181,6 +181,12 @@ private:
     // Angles
     std::vector<float> azimuth_angles;
 
+    // Custom (non-equiangular) beam bearings in radians, parsed from SDF
+    std::vector<float> customAzimuthAngles;
+
+    // Mapping from output beam index to rendered (equiangular) ray column
+    std::vector<int> beamColumnMap;
+
     // World state pointer
     const WorldState * worldState;
 
@@ -236,6 +242,12 @@ private:
     // Publishing flags
     bool publishingPointCloud = false;
     bool publishingSonarImage = false;
+    bool beamVisualization = false;
+
+    // Beam visualization: marker pose is the sonar world pose, so the rays
+    // follow the vehicle. The marker is sent to the GUI MarkerManager service.
+    std::optional<gz::math::Pose3d> lastMarkerPose;
+    void PublishBeamVisualization();
 
     // Logging
     std::ofstream writeLog;
