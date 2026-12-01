@@ -8,6 +8,8 @@ from launch_ros.substitutions import FindPackageShare
 # Must match <topic> of the multibeam_sonar sensor in description/uro-demo/model.sdf.
 # ROS topic names cannot contain '-', so this is not "uro-demo".
 SONAR_TOPIC = "/model/uro_demo/multibeam_sonar"
+# Must match <topic> of the DVL sensor in description/uro-demo/model.sdf.
+DVL_TOPIC = "/model/uro_demo/nortek_dvl500_300/velocity"
 
 
 def generate_launch_description():
@@ -15,6 +17,8 @@ def generate_launch_description():
 
     # sonar_image / sonar_image_raw are published on ROS directly by the sonar plugin,
     # so only the point cloud needs to be bridged from Gazebo transport.
+    # DVL velocity data is published on ROS directly by the DVLBridge plugin,
+    # so it does not need to be bridged from Gazebo transport.
     bridge = Node(
         package="ros_gz_bridge",
         executable="parameter_bridge",
@@ -23,6 +27,21 @@ def generate_launch_description():
             "/sensor/camera@sensor_msgs/msg/Image@gz.msgs.Image",
             "/sensor/camera_info@sensor_msgs/msg/CameraInfo@gz.msgs.CameraInfo",
             f"{SONAR_TOPIC}/point_cloud@sensor_msgs/msg/PointCloud2[gz.msgs.PointCloudPacked",
+        ],
+        output="screen",
+    )
+
+    # Convert DVL velocity to Odometry and a scaled RViz ARROW marker.
+    dvl_to_odom_node = Node(
+        package="dave_robot_models",
+        executable="dvl_to_odometry.py",
+        parameters=[
+            {
+                "dvl_topic": DVL_TOPIC,
+                "odom_topic": f"{DVL_TOPIC.rsplit('/', 1)[0]}/odometry",
+                "marker_topic": f"{DVL_TOPIC.rsplit('/', 1)[0]}/velocity_marker",
+                "velocity_scale": 10.0,
+            }
         ],
         output="screen",
     )
@@ -51,6 +70,30 @@ def generate_launch_description():
         ],
     )
 
+    # TF for DVL sensor
+    tf_dvl_node = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        arguments=[
+            "--frame-id",
+            "world",
+            "--child-frame-id",
+            "uro-demo/dvl_link/nortek_dvl500_300",
+        ],
+    )
+
+    # Fallback TF for DVL (model.sdf name variant)
+    tf_dvl_node_fallback = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        arguments=[
+            "--frame-id",
+            "world",
+            "--child-frame-id",
+            "sensor_test_rov/dvl_link/nortek_dvl500_300",
+        ],
+    )
+
     rviz_node = Node(
         package="rviz2",
         executable="rviz2",
@@ -61,7 +104,7 @@ def generate_launch_description():
                     FindPackageShare("dave_robot_models"),
                     "config",
                     "uro-demo",
-                    "uro_demo_sonar.rviz",
+                    "uro_demo.rviz",
                 ]
             ),
         ],
@@ -79,11 +122,14 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "rviz",
                 default_value="true",
-                description="Open RViz with the sonar displays",
+                description="Open RViz with the sensor displays (camera, sonar, DVL)",
             ),
             bridge,
+            dvl_to_odom_node,
             tf_node,
             tf_node_fallback,
+            tf_dvl_node,
+            tf_dvl_node_fallback,
             rviz_node,
         ]
     )

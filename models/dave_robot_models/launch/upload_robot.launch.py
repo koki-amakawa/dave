@@ -53,6 +53,40 @@ def set_sonar_rate(sdf_text, rate):
     )
 
 
+def remove_dvl_sensor(sdf_text):
+    """Strip the DVL link, joint, and bridge plugin from the model SDF."""
+    sdf_text = re.sub(
+        r'[ \t]*<!-- DVL Link -->[ \t]*\n[ \t]*<link name="dvl_link">[\s\S]*?</link>\n?',
+        "",
+        sdf_text,
+    )
+    sdf_text = re.sub(
+        r'[ \t]*<joint name="dvl_joint"[^>]*>[\s\S]*?</joint>\n?',
+        "",
+        sdf_text,
+    )
+    sdf_text = re.sub(
+        r'[ \t]*<plugin[\s\S]*?filename="DVLBridge"[\s\S]*?</plugin>\n?',
+        "",
+        sdf_text,
+    )
+    return sdf_text
+
+
+def set_dvl_beam_visualization(sdf_text, enabled):
+    """Enable or disable DVL beam visualization (water mass and bottom mode rays)."""
+    enabled_text = "true" if enabled else "false"
+    sensor_match = re.search(
+        r'(<sensor\s[^>]*gz:type="dvl"[\s\S]*?</sensor>)', sdf_text
+    )
+    if not sensor_match:
+        return sdf_text
+    sensor_text = re.sub(
+        r"<visualize>[^<]*</visualize>",
+        f"<visualize>{enabled_text}</visualize>",
+        sensor_match.group(1),
+    )
+    return sdf_text[: sensor_match.start()] + sensor_text + sdf_text[sensor_match.end():]
 def set_sonar_beam_visualization(sdf_text, enabled):
     """Enable or disable Gazebo beam/ray visualization for the sonar."""
     enabled_text = "true" if enabled else "false"
@@ -164,6 +198,8 @@ def launch_setup(context, *args, **kwargs):
     sonar_rate = LaunchConfiguration("sonar_rate").perform(context).strip()
     if sonar_rate:
         float(sonar_rate)  # fail fast on a non-numeric value
+    use_dvl = LaunchConfiguration("use_dvl").perform(context) == "true"
+    dvl_visualize = LaunchConfiguration("dvl_visualize").perform(context).lower() == "true"
     sonar_spec = LaunchConfiguration("sonar_spec").perform(context).strip().lower()
     if sonar_spec not in ("", "default", "m750d"):
         raise ValueError(f"Unsupported sonar_spec '{sonar_spec}'; use 'default' or 'm750d'")
@@ -179,6 +215,8 @@ def launch_setup(context, *args, **kwargs):
         or sonar_rate
         or sonar_spec == "m750d"
         or sonar_beam_visualize
+        or not use_dvl
+        or dvl_visualize
     ):
         with open(description_file, "r") as f:
             sdf_text = f.read()
@@ -193,6 +231,10 @@ def launch_setup(context, *args, **kwargs):
                 sdf_text = apply_sonar_lite(sdf_text)
             if sonar_rate:
                 sdf_text = set_sonar_rate(sdf_text, sonar_rate)
+        if not use_dvl:
+            sdf_text = remove_dvl_sensor(sdf_text)
+        else:
+            sdf_text = set_dvl_beam_visualization(sdf_text, dvl_visualize)
             sdf_text = set_sonar_beam_visualization(sdf_text, sonar_beam_visualize)
         tuned_file = os.path.join(
             tempfile.gettempdir(), f"{model_name}_tuned_model.sdf"
@@ -418,6 +460,15 @@ def generate_launch_description():
             ),
         ),
         DeclareLaunchArgument(
+            "use_dvl",
+            default_value="true",
+            description="Enable the DVL sensor on the robot model",
+        ),
+        DeclareLaunchArgument(
+            "dvl_visualize",
+            default_value="false",
+            description=(
+                "Show DVL beam rays (water mass and bottom mode) in Gazebo GUI"
             "sonar_spec",
             default_value="default",
             description=(

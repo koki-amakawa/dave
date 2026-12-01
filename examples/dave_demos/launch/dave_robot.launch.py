@@ -44,6 +44,8 @@ def launch_setup(context, *args, **kwargs):
     use_camera = LaunchConfiguration("use_camera")
     use_sonar = LaunchConfiguration("use_sonar")
     sonar_rate = LaunchConfiguration("sonar_rate")
+    use_dvl = LaunchConfiguration("use_dvl")
+    dvl_visualize = LaunchConfiguration("dvl_visualize")
     sonar_spec = LaunchConfiguration("sonar_spec")
     sonar_beam_visualize = LaunchConfiguration("sonar_beam_visualize")
     world_lite = LaunchConfiguration("world_lite")
@@ -138,6 +140,8 @@ def launch_setup(context, *args, **kwargs):
             "use_camera": use_camera,
             "use_sonar": use_sonar,
             "sonar_rate": sonar_rate,
+            "use_dvl": use_dvl,
+            "dvl_visualize": dvl_visualize,
             "sonar_spec": sonar_spec,
             "sonar_beam_visualize": sonar_beam_visualize,
         }.items(),
@@ -299,6 +303,15 @@ def generate_launch_description():
             ),
         ),
         DeclareLaunchArgument(
+            "use_dvl",
+            default_value="true",
+            description="Enable the DVL sensor on the robot model",
+        ),
+        DeclareLaunchArgument(
+            "dvl_visualize",
+            default_value="false",
+            description=(
+                "Show DVL beam rays (water mass and bottom mode) in Gazebo GUI"
             "sonar_spec",
             default_value="m750d",
             description=(
