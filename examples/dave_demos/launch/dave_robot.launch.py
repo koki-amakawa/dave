@@ -44,6 +44,7 @@ def launch_setup(context, *args, **kwargs):
     use_camera = LaunchConfiguration("use_camera")
     use_sonar = LaunchConfiguration("use_sonar")
     sonar_rate = LaunchConfiguration("sonar_rate")
+    sonar_spec = LaunchConfiguration("sonar_spec")
     world_lite = LaunchConfiguration("world_lite")
 
     selected_world_name = LaunchConfiguration("world_name").perform(context)
@@ -136,6 +137,7 @@ def launch_setup(context, *args, **kwargs):
             "use_camera": use_camera,
             "use_sonar": use_sonar,
             "sonar_rate": sonar_rate,
+            "sonar_spec": sonar_spec,
         }.items(),
     )
 
@@ -292,6 +294,14 @@ def generate_launch_description():
             description=(
                 "Override the multibeam sonar update rate in Hz "
                 "(empty keeps the model SDF value)"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "sonar_spec",
+            default_value="m750d",
+            description=(
+                "Sonar hardware spec preset: 'default' keeps the model SDF values, "
+                "'m750d' matches an Oculus M750d (HF, 30 m, 256 non-equiangular beams)"
             ),
         ),
         DeclareLaunchArgument(

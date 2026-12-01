@@ -49,6 +49,9 @@
 #include "sonar_calculation_cuda.cuh"
 
 #include <sys/stat.h>
+#include <algorithm>
+#include <cmath>
+#include <sstream>
 #include <cv_bridge/cv_bridge.hpp>
 #include <geometry_msgs/msg/vector3.hpp>
 #include <marine_acoustic_msgs/msg/ping_info.hpp>
@@ -371,6 +374,40 @@ bool MultibeamSonarSensor::Implementation::InitializeBeamArrangement(MultibeamSo
   this->blazingFlag = sensorElement->Get<bool>("blazingSonarImage", false).first;
   gzmsg << "BlazingSonarImage: " << this->blazingFlag << std::endl;
 
+  // Optional custom (non-equiangular) beam bearing table [degrees].
+  // When present, its entries define the output beams; the equiangular
+  // rendered ray columns are remapped onto these bearings.
+  this->customAzimuthAngles.clear();
+  if (sensorElement->HasElement("beamBearingsDeg"))
+  {
+    const std::string bearingsStr = sensorElement->Get<std::string>("beamBearingsDeg");
+    std::stringstream bearingsStream(bearingsStr);
+    std::string token;
+    while (std::getline(bearingsStream, token, ','))
+    {
+      try
+      {
+        this->customAzimuthAngles.push_back(std::stof(token) * M_PI / 180.0);
+      }
+      catch (const std::exception &)
+      {
+        // skip empty/invalid tokens
+      }
+    }
+    if (this->customAzimuthAngles.size() < 2)
+    {
+      gzerr << "beamBearingsDeg must contain at least 2 bearings, got "
+            << this->customAzimuthAngles.size() << ". Ignoring the table." << std::endl;
+      this->customAzimuthAngles.clear();
+    }
+    else
+    {
+      gzmsg << "Custom beam bearing table loaded with " << this->customAzimuthAngles.size()
+            << " beams (" << this->customAzimuthAngles.front() * 180.0 / M_PI << " to "
+            << this->customAzimuthAngles.back() * 180.0 / M_PI << " deg)." << std::endl;
+    }
+  }
+
   this->pointCloudTopicName =
     sensorElement->Get<std::string>("pointCloudTopicName", "point_cloud").first;
   gzmsg << "pointCloudTopicName: " << this->pointCloudTopicName << std::endl;
@@ -551,6 +588,24 @@ bool MultibeamSonarSensor::Implementation::InitializeBeamArrangement(MultibeamSo
   this->raySensor->SetRayCount(horizontalRayCount);
   this->nBeams = horizontalRayCount;
 
+  // Override the beam arrangement with the custom bearing table, mapping each
+  // bearing onto its nearest rendered (equiangular) ray column
+  if (!this->customAzimuthAngles.empty())
+  {
+    const double azimuthMinRad = horizAngleMin * (useDegrees ? M_PI / 180.0 : 1.0);
+    const double azimuthStepRad = this->hFOV / (horizontalRayCount - 1);
+    this->nBeams = static_cast<int>(this->customAzimuthAngles.size());
+    this->beamColumnMap.resize(this->nBeams);
+    for (int b = 0; b < this->nBeams; ++b)
+    {
+      const int column = static_cast<int>(
+        std::lround((this->customAzimuthAngles[b] - azimuthMinRad) / azimuthStepRad));
+      this->beamColumnMap[b] = std::clamp(column, 0, horizontalRayCount - 1);
+    }
+    gzmsg << "Mapping " << this->nBeams << " custom beams onto " << horizontalRayCount
+          << " rendered ray columns." << std::endl;
+  }
+
   this->raySensor->SetVerticalAngleMin(beamsSphericalFootprint.YMin());
   this->raySensor->SetVerticalAngleMax(beamsSphericalFootprint.YMax());
   auto verticalRayCount = rayCount;
@@ -599,8 +654,10 @@ bool MultibeamSonarSensor::Implementation::InitializeBeamArrangement(MultibeamSo
 
   _sensor->AddSensor(this->raySensor);
 
-  // Set the values on the point message.
-  this->pointMsg.set_width(this->raySensor->RangeCount());
+  // Set the values on the point message. With a custom bearing table the
+  // point cloud columns correspond to the table bearings, not ray columns.
+  this->pointMsg.set_width(
+    this->customAzimuthAngles.empty() ? this->raySensor->RangeCount() : this->nBeams);
   this->pointMsg.set_height(this->raySensor->VerticalRangeCount());
   this->pointMsg.set_row_step(this->pointMsg.point_step() * this->pointMsg.width());
 
@@ -845,6 +902,11 @@ void MultibeamSonarSensor::Implementation::FillPointCloudMsg(const float * _rayB
   uint32_t height = this->pointMsg.height();
   unsigned int channels = 3;
 
+  // The ray buffer always holds the rendered (equiangular) columns; with a
+  // custom bearing table the output columns are remapped onto it
+  const uint32_t renderWidth = this->raySensor->RangeCount();
+  const bool useCustomBearings = !this->customAzimuthAngles.empty();
+
   float angleStep = (this->raySensor->AngleMax() - this->raySensor->AngleMin()).Radian() /
                     (this->raySensor->RangeCount() - 1);
 
@@ -864,12 +926,15 @@ void MultibeamSonarSensor::Implementation::FillPointCloudMsg(const float * _rayB
   // Iterate over scan and populate point cloud
   for (uint32_t j = 0; j < height; ++j)
   {
-    float azimuth = this->raySensor->AngleMin().Radian();
-
     for (uint32_t i = 0; i < width; ++i)
     {
+      const float azimuth = useCustomBearings
+                              ? this->customAzimuthAngles[i]
+                              : this->raySensor->AngleMin().Radian() + i * angleStep;
+      const uint32_t column = useCustomBearings ? this->beamColumnMap[i] : i;
+
       // Index of current point, and the depth value at that point
-      auto index = j * width * channels + i * channels;
+      auto index = j * renderWidth * channels + column * channels;
       float depth = _rayBuffer[index];
       // Validate Depth/Radius and update pointcloud density flag
       if (isDense)
@@ -903,8 +968,6 @@ void MultibeamSonarSensor::Implementation::FillPointCloudMsg(const float * _rayB
 
       // Move the index to the next point.
       msgBufferIndex += this->pointMsg.point_step();
-
-      azimuth += angleStep;
     }
     inclination += verticleAngleStep;
   }
@@ -937,10 +1000,12 @@ void MultibeamSonarSensor::Implementation::FillPointCloudMsg(const float * _rayB
 
     for (uint32_t i = 0; i < width; ++i, ++iter_image)
     {
-      float azimuth = azimuth_min + i * azimuth_step;
+      const float azimuth =
+        useCustomBearings ? this->customAzimuthAngles[i] : azimuth_min + i * azimuth_step;
+      const uint32_t column = useCustomBearings ? this->beamColumnMap[i] : i;
 
       // Index in _rayBuffer
-      auto index = j * width * channels + i * channels;
+      auto index = j * renderWidth * channels + column * channels;
       float depth = _rayBuffer[index];
 
       float range = std::isfinite(depth) ? depth : 100000.0f;

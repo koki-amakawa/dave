@@ -181,6 +181,12 @@ private:
     // Angles
     std::vector<float> azimuth_angles;
 
+    // Custom (non-equiangular) beam bearings in radians, parsed from SDF
+    std::vector<float> customAzimuthAngles;
+
+    // Mapping from output beam index to rendered (equiangular) ray column
+    std::vector<int> beamColumnMap;
+
     // World state pointer
     const WorldState * worldState;
 

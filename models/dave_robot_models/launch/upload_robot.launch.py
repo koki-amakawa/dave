@@ -53,6 +53,56 @@ def set_sonar_rate(sdf_text, rate):
     )
 
 
+def apply_m750d_spec(sdf_text):
+    """Match the multibeam sonar to an Oculus M750d (HF mode, 30 m range).
+
+    - 1.2 MHz, 20 deg vertical FOV, 30 m max range
+    - bandwidth 9300 Hz -> 372 range samples at ~80.6 mm, matching the
+      range sampling observed in recorded M750d ping data
+    - 256 non-equiangular beams from the recorded bearing table; the
+      equiangular rendered columns are remapped onto them by the plugin
+    """
+    sdf_text = re.sub(
+        r"<sonarFreq>[^<]*</sonarFreq>", "<sonarFreq>1.2e6</sonarFreq>", sdf_text
+    )
+    sdf_text = re.sub(
+        r"<verticalFOV>[^<]*</verticalFOV>", "<verticalFOV>20</verticalFOV>", sdf_text
+    )
+    sdf_text = re.sub(
+        r"<bandwidth>[^<]*</bandwidth>", "<bandwidth>9300</bandwidth>", sdf_text
+    )
+    sdf_text = re.sub(
+        r"<maxDistance>[^<]*</maxDistance>", "<maxDistance>30</maxDistance>", sdf_text
+    )
+    sdf_text = re.sub(
+        r"(<vertical>[\s\S]*?<min_angle>)[^<]*(</min_angle>)",
+        r"\g<1>-0.1745329\g<2>",
+        sdf_text,
+    )
+    sdf_text = re.sub(
+        r"(<vertical>[\s\S]*?<max_angle>)[^<]*(</max_angle>)",
+        r"\g<1>0.1745329\g<2>",
+        sdf_text,
+    )
+    sdf_text = re.sub(r"(<range>[\s\S]*?<max>)[^<]*(</max>)", r"\g<1>30.0\g<2>", sdf_text)
+
+    bearings_file = os.path.join(
+        get_package_share_directory("dave_robot_models"),
+        "config",
+        "sonar_specs",
+        "oculus_m750d_bearings.csv",
+    )
+    with open(bearings_file, "r") as f:
+        bearings = ",".join(
+            line.strip() for line in f if line.strip() and not line.startswith("#")
+        )
+    return sdf_text.replace(
+        "<spec>",
+        f"<spec>\n                        <beamBearingsDeg>{bearings}</beamBearingsDeg>",
+        1,
+    )
+
+
 def launch_setup(context, *args, **kwargs):
     use_sim_time = LaunchConfiguration("use_sim_time")
     namespace = LaunchConfiguration("namespace")
@@ -88,9 +138,12 @@ def launch_setup(context, *args, **kwargs):
     sonar_rate = LaunchConfiguration("sonar_rate").perform(context).strip()
     if sonar_rate:
         float(sonar_rate)  # fail fast on a non-numeric value
+    sonar_spec = LaunchConfiguration("sonar_spec").perform(context).strip().lower()
+    if sonar_spec not in ("", "default", "m750d"):
+        raise ValueError(f"Unsupported sonar_spec '{sonar_spec}'; use 'default' or 'm750d'")
 
     # Apply launch-time SDF transforms; spawn the original file when none are needed
-    if sonar_lite or not use_camera or not use_sonar or sonar_rate:
+    if sonar_lite or not use_camera or not use_sonar or sonar_rate or sonar_spec == "m750d":
         with open(description_file, "r") as f:
             sdf_text = f.read()
         if not use_camera:
@@ -98,6 +151,8 @@ def launch_setup(context, *args, **kwargs):
         if not use_sonar:
             sdf_text = remove_sonar_sensor(sdf_text)
         else:
+            if sonar_spec == "m750d":
+                sdf_text = apply_m750d_spec(sdf_text)
             if sonar_lite:
                 sdf_text = apply_sonar_lite(sdf_text)
             if sonar_rate:
@@ -323,6 +378,14 @@ def generate_launch_description():
             description=(
                 "Override the multibeam sonar update rate in Hz "
                 "(empty keeps the model SDF value)"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "sonar_spec",
+            default_value="default",
+            description=(
+                "Sonar hardware spec preset: 'default' keeps the model SDF values, "
+                "'m750d' matches an Oculus M750d (HF, 30 m, 256 non-equiangular beams)"
             ),
         ),
     ]

@@ -95,7 +95,12 @@ toggled independently (the source SDF/world files always keep the full-spec valu
 | `use_camera` | `true` | Set to `false` to remove the camera sensor from the robot model entirely. |
 | `use_sonar` | `true` | Set to `false` to remove the multibeam sonar sensor from the robot model entirely. |
 | `sonar_rate` | (empty) | Override the multibeam sonar update rate in Hz, e.g. `sonar_rate:=1.0`. Empty keeps the model SDF value. |
+| `sonar_spec` | `m750d` | Sonar hardware preset. `m750d` matches an Oculus M750d (HF): 1.2 MHz, 20° vertical FOV, 30 m range, bandwidth 9300 Hz (372 range samples at ~80.6 mm as in recorded ping data) and 256 non-equiangular beams from the recorded bearing table. `default` keeps the model SDF values (900 kHz / 12° / 20 m, equiangular). |
 | `world_lite` | `true` | Disable shadows in the world at launch time. |
+
+With `sonar_spec:=m750d` the `<beams>` value in the model SDF (512, or 256 with
+`sonar_lite`) only sets the rendered ray resolution; the 256 output beams are taken
+from the bearing table and remapped onto the rendered columns by the sonar plugin.
 
 Example — full-spec sonar with shadows, camera disabled:
 
