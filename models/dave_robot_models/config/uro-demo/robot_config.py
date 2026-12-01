@@ -31,19 +31,17 @@ def generate_launch_description():
         output="screen",
     )
 
-    # Bridge DVL GZ topic to a dedicated ROS pose topic for RViz visualization.
-    # DVLBridge publishes dave_interfaces/msg/DVL on DVL_TOPIC; to avoid a type
-    # collision, the PoseWithCovarianceStamped from the GZ auto-bridge is remapped
-    # here to a separate /pose topic that RViz subscribes to instead.
-    dvl_pose_bridge = Node(
-        package="ros_gz_bridge",
-        executable="parameter_bridge",
-        arguments=[
-            f"{DVL_TOPIC}@geometry_msgs/msg/PoseWithCovarianceStamped[gz.msgs.DVLVelocityTracking",
-        ],
-        ros_arguments=[
-            "--remap",
-            f"{DVL_TOPIC}:={DVL_TOPIC.rsplit('/', 1)[0]}/pose",
+    # Convert DVL velocity to Odometry and a scaled RViz ARROW marker.
+    dvl_to_odom_node = Node(
+        package="dave_robot_models",
+        executable="dvl_to_odometry.py",
+        parameters=[
+            {
+                "dvl_topic": DVL_TOPIC,
+                "odom_topic": f"{DVL_TOPIC.rsplit('/', 1)[0]}/odometry",
+                "marker_topic": f"{DVL_TOPIC.rsplit('/', 1)[0]}/velocity_marker",
+                "velocity_scale": 10.0,
+            }
         ],
         output="screen",
     )
@@ -127,7 +125,7 @@ def generate_launch_description():
                 description="Open RViz with the sensor displays (camera, sonar, DVL)",
             ),
             bridge,
-            dvl_pose_bridge,
+            dvl_to_odom_node,
             tf_node,
             tf_node_fallback,
             tf_dvl_node,

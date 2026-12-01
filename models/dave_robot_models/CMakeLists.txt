@@ -6,6 +6,7 @@ find_package(ament_cmake REQUIRED)
 install(
   PROGRAMS
     scripts/ardusub_manual_control.py
+    scripts/dvl_to_odometry.py
     scripts/keyboard_publisher.py
     scripts/ws_to_joy.py
   DESTINATION lib/${PROJECT_NAME}
