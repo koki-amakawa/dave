@@ -242,6 +242,12 @@ private:
     // Publishing flags
     bool publishingPointCloud = false;
     bool publishingSonarImage = false;
+    bool beamVisualization = false;
+
+    // Beam visualization: marker pose is the sonar world pose, so the rays
+    // follow the vehicle. The marker is sent to the GUI MarkerManager service.
+    std::optional<gz::math::Pose3d> lastMarkerPose;
+    void PublishBeamVisualization();
 
     // Logging
     std::ofstream writeLog;

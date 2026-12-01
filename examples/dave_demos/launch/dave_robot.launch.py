@@ -45,6 +45,7 @@ def launch_setup(context, *args, **kwargs):
     use_sonar = LaunchConfiguration("use_sonar")
     sonar_rate = LaunchConfiguration("sonar_rate")
     sonar_spec = LaunchConfiguration("sonar_spec")
+    sonar_beam_visualize = LaunchConfiguration("sonar_beam_visualize")
     world_lite = LaunchConfiguration("world_lite")
 
     selected_world_name = LaunchConfiguration("world_name").perform(context)
@@ -138,6 +139,7 @@ def launch_setup(context, *args, **kwargs):
             "use_sonar": use_sonar,
             "sonar_rate": sonar_rate,
             "sonar_spec": sonar_spec,
+            "sonar_beam_visualize": sonar_beam_visualize,
         }.items(),
     )
 
@@ -302,6 +304,14 @@ def generate_launch_description():
             description=(
                 "Sonar hardware spec preset: 'default' keeps the model SDF values, "
                 "'m750d' matches an Oculus M750d (HF, 30 m, 256 non-equiangular beams)"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "sonar_beam_visualize",
+            default_value="false",
+            description=(
+                "Publish Gazebo beam marker lines from the sonar to maxDistance "
+                "for GUI visualization"
             ),
         ),
         DeclareLaunchArgument(

@@ -96,6 +96,7 @@ toggled independently (the source SDF/world files always keep the full-spec valu
 | `use_sonar` | `true` | Set to `false` to remove the multibeam sonar sensor from the robot model entirely. |
 | `sonar_rate` | (empty) | Override the multibeam sonar update rate in Hz, e.g. `sonar_rate:=1.0`. Empty keeps the model SDF value. |
 | `sonar_spec` | `m750d` | Sonar hardware preset. `m750d` matches an Oculus M750d (HF): 1.2 MHz, 20° vertical FOV, 30 m range, bandwidth 9300 Hz (372 range samples at ~80.6 mm as in recorded ping data) and 256 non-equiangular beams from the recorded bearing table. `default` keeps the model SDF values (900 kHz / 12° / 20 m, equiangular). |
+| `sonar_beam_visualize` | `false` | Set to `true` to draw the sonar beams in the Gazebo GUI (requires `gui:=true`). For every output beam, two lines mark the lower and upper vertical edges (±`verticalFOV`/2, ±10° in `m750d` mode), so the vertical FOV is visible. Lines start at the sonar and end at the configured `maxDistance` (30 m in `m750d` mode), and follow the vehicle as it moves. |
 | `world_lite` | `true` | Disable shadows in the world at launch time. |
 
 With `sonar_spec:=m750d` the `<beams>` value in the model SDF (512, or 256 with

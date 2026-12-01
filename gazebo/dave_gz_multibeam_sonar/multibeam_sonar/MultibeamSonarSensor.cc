@@ -31,6 +31,7 @@
 
 #include <gz/msgs/float_v.pb.h>
 #include <gz/msgs/image.pb.h>
+#include <gz/msgs/marker.pb.h>
 #include <gz/msgs/PointCloudPackedUtils.hh>
 #include <gz/msgs/Utility.hh>
 
@@ -373,6 +374,10 @@ bool MultibeamSonarSensor::Implementation::InitializeBeamArrangement(MultibeamSo
 
   this->blazingFlag = sensorElement->Get<bool>("blazingSonarImage", false).first;
   gzmsg << "BlazingSonarImage: " << this->blazingFlag << std::endl;
+
+  this->beamVisualization =
+    sensorElement->Get<bool>("beamVisualization", false).first;
+  gzmsg << "Beam visualization: " << this->beamVisualization << std::endl;
 
   // Optional custom (non-equiangular) beam bearing table [degrees].
   // When present, its entries define the output beams; the equiangular
@@ -864,6 +869,8 @@ void MultibeamSonarSensor::PostUpdate(const std::chrono::steady_clock::duration 
   }
   rclcpp::spin_some(this->dataPtr->ros_node_);
 
+  this->dataPtr->PublishBeamVisualization();
+
   if (this->dataPtr->publishingPointCloud)
   {
     // Set the time stamp
@@ -1029,7 +1036,92 @@ void MultibeamSonarSensor::Implementation::FillPointCloudMsg(const float * _rayB
       }
     }
   }
+
   this->lock_.unlock();
+}
+
+void MultibeamSonarSensor::Implementation::PublishBeamVisualization()
+{
+  if (!this->beamVisualization || !this->worldState || this->azimuth_angles.empty())
+  {
+    return;
+  }
+
+  const auto kinematics = this->worldState->kinematics.find(this->entityId);
+  if (kinematics == this->worldState->kinematics.end())
+  {
+    return;
+  }
+
+  // Only resend when the sonar moved; the marker keeps its last pose otherwise
+  const gz::math::Pose3d & pose = kinematics->second.pose;
+  if (this->lastMarkerPose && this->lastMarkerPose->Pos().Equal(pose.Pos(), 1e-4) &&
+      this->lastMarkerPose->Rot().Equal(pose.Rot(), 1e-4))
+  {
+    return;
+  }
+  const bool firstPublish = !this->lastMarkerPose;
+  this->lastMarkerPose = pose;
+
+  gz::msgs::Marker marker;
+  marker.set_ns("dave_multibeam_sonar_beams");
+  marker.set_id(1);
+  marker.set_action(gz::msgs::Marker::ADD_MODIFY);
+  marker.set_type(gz::msgs::Marker::LINE_LIST);
+  marker.set_visibility(gz::msgs::Marker::GUI);
+  marker.mutable_lifetime()->set_sec(0);
+  marker.mutable_lifetime()->set_nsec(0);
+
+  auto * position = marker.mutable_pose()->mutable_position();
+  position->set_x(pose.Pos().X());
+  position->set_y(pose.Pos().Y());
+  position->set_z(pose.Pos().Z());
+  auto * orientation = marker.mutable_pose()->mutable_orientation();
+  orientation->set_x(pose.Rot().X());
+  orientation->set_y(pose.Rot().Y());
+  orientation->set_z(pose.Rot().Z());
+  orientation->set_w(pose.Rot().W());
+
+  for (auto * color : {marker.mutable_material()->mutable_ambient(),
+                       marker.mutable_material()->mutable_diffuse(),
+                       marker.mutable_material()->mutable_emissive()})
+  {
+    color->set_r(0.1);
+    color->set_g(1.0);
+    color->set_b(0.1);
+    color->set_a(1.0);
+  }
+
+  // Sensor frame: +X is the sonar boresight, +Y is port. Per output beam, draw
+  // the lower and upper vertical edge rays out to the configured maximum range,
+  // using the same spherical-to-Cartesian convention as the point cloud. The
+  // edges follow the nominal vertical FOV, not the (wider) ray-cast margin.
+  const float halfVerticalFov = static_cast<float>(this->verticalFOV * M_PI / 360.0);
+  const float elevationEdges[2] = {-halfVerticalFov, halfVerticalFov};
+  if (firstPublish)
+  {
+    gzmsg << "Beam visualization: " << this->azimuth_angles.size()
+          << " beams, vertical edges at " << -this->verticalFOV / 2.0 << " and "
+          << this->verticalFOV / 2.0 << " deg, length " << this->maxDistance << " m" << std::endl;
+  }
+  for (const float azimuth : this->azimuth_angles)
+  {
+    for (const float elevation : elevationEdges)
+    {
+      auto * start = marker.add_point();
+      start->set_x(0.0);
+      start->set_y(0.0);
+      start->set_z(0.0);
+
+      auto * end = marker.add_point();
+      end->set_x(this->maxDistance * std::cos(elevation) * std::cos(azimuth));
+      end->set_y(this->maxDistance * std::cos(elevation) * std::sin(azimuth));
+      end->set_z(this->maxDistance * std::sin(elevation));
+    }
+  }
+
+  // The GUI MarkerManager exposes /marker as a one-way service, not a topic
+  this->node.Request("/marker", marker);
 }
 
 cv::Mat MultibeamSonarSensor::Implementation::ComputeNormalImage(cv::Mat & depth)

@@ -53,6 +53,32 @@ def set_sonar_rate(sdf_text, rate):
     )
 
 
+def set_sonar_beam_visualization(sdf_text, enabled):
+    """Enable or disable Gazebo beam/ray visualization for the sonar."""
+    enabled_text = "true" if enabled else "false"
+    sensor_match = re.search(
+        r'(<sensor\s+name="multibeam_sonar"[\s\S]*?</sensor>)', sdf_text
+    )
+    if not sensor_match:
+        return sdf_text
+
+    sensor_text = sensor_match.group(1)
+    if re.search(r"<beamVisualization>[^<]*</beamVisualization>", sensor_text):
+        sensor_text = re.sub(
+            r"<beamVisualization>[^<]*</beamVisualization>",
+            f"<beamVisualization>{enabled_text}</beamVisualization>",
+            sensor_text,
+        )
+    elif re.search(r"<spec>", sensor_text):
+        sensor_text = sensor_text.replace(
+            "<spec>",
+            f"<spec>\n                        <beamVisualization>{enabled_text}</beamVisualization>",
+            1,
+        )
+
+    return sdf_text[: sensor_match.start()] + sensor_text + sdf_text[sensor_match.end():]
+
+
 def apply_m750d_spec(sdf_text):
     """Match the multibeam sonar to an Oculus M750d (HF mode, 30 m range).
 
@@ -141,9 +167,19 @@ def launch_setup(context, *args, **kwargs):
     sonar_spec = LaunchConfiguration("sonar_spec").perform(context).strip().lower()
     if sonar_spec not in ("", "default", "m750d"):
         raise ValueError(f"Unsupported sonar_spec '{sonar_spec}'; use 'default' or 'm750d'")
+    sonar_beam_visualize = (
+        LaunchConfiguration("sonar_beam_visualize").perform(context).lower() == "true"
+    )
 
     # Apply launch-time SDF transforms; spawn the original file when none are needed
-    if sonar_lite or not use_camera or not use_sonar or sonar_rate or sonar_spec == "m750d":
+    if (
+        sonar_lite
+        or not use_camera
+        or not use_sonar
+        or sonar_rate
+        or sonar_spec == "m750d"
+        or sonar_beam_visualize
+    ):
         with open(description_file, "r") as f:
             sdf_text = f.read()
         if not use_camera:
@@ -157,6 +193,7 @@ def launch_setup(context, *args, **kwargs):
                 sdf_text = apply_sonar_lite(sdf_text)
             if sonar_rate:
                 sdf_text = set_sonar_rate(sdf_text, sonar_rate)
+            sdf_text = set_sonar_beam_visualization(sdf_text, sonar_beam_visualize)
         tuned_file = os.path.join(
             tempfile.gettempdir(), f"{model_name}_tuned_model.sdf"
         )
@@ -386,6 +423,14 @@ def generate_launch_description():
             description=(
                 "Sonar hardware spec preset: 'default' keeps the model SDF values, "
                 "'m750d' matches an Oculus M750d (HF, 30 m, 256 non-equiangular beams)"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "sonar_beam_visualize",
+            default_value="false",
+            description=(
+                "Publish Gazebo beam marker lines from the sonar to maxDistance "
+                "for GUI visualization"
             ),
         ),
     ]
