@@ -312,6 +312,9 @@ def generate_launch_description():
             default_value="false",
             description=(
                 "Show DVL beam rays (water mass and bottom mode) in Gazebo GUI"
+            ),
+        ),
+        DeclareLaunchArgument(
             "sonar_spec",
             default_value="m750d",
             description=(
